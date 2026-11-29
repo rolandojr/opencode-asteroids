@@ -264,6 +264,7 @@ class Ship {
     this.shootCooldown = 0;
     this.speedBoost    = 0;
     this.tripleShot    = 0;
+    this.shieldTimer   = 0;
     this.dead          = false;
   }
 
@@ -273,6 +274,7 @@ class Ship {
     if (this.shootCooldown > 0) this.shootCooldown -= dt;
     if (this.speedBoost    > 0) this.speedBoost    -= dt;
     if (this.tripleShot    > 0) this.tripleShot    -= dt;
+    if (this.shieldTimer   > 0) this.shieldTimer   -= dt;
 
     const ROT   = 3.5;   // rad/s
     // Propulsión duplicada mientras dura el power-up Velocidad
@@ -349,6 +351,17 @@ class Ship {
     }
 
     ctx.restore();
+
+    // Burbuja de escudo con pulso; parpadea cuando está por expirar
+    if (this.shieldTimer > 0 &&
+        !(this.shieldTimer < 1.5 && Math.floor(this.shieldTimer * 8) % 2 === 0)) {
+      const r = 24 + Math.sin(this.shieldTimer * 9) * 2;
+      ctx.strokeStyle = 'rgba(0, 255, 0, 0.7)';
+      ctx.lineWidth   = 1.5;
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
 }
 
@@ -384,8 +397,9 @@ class Particle {
   }
 }
 
-// ── Power-ups (Velocidad / Triple Disparo) ──────────────────────────────────────
-const DROP_CHANCE = 0.12;  // probabilidad de soltar alguno al destruir un asteroide
+// ── Power-ups (Velocidad / Triple Disparo / Escudo) ───────────────────────────
+const DROP_CHANCE = 0.12;  // probabilidad de soltar power-up al destruir un asteroide
+const SHIELD_TIME = 6;     // segundos de escudo al recoger el power-up
 
 class PowerUp {
   constructor(x, y, type = 'speed') {
@@ -408,8 +422,8 @@ class PowerUp {
 
     ctx.save();
     ctx.translate(this.x, this.y);
-    // Cian para Velocidad, magenta para Triple Disparo
-    ctx.strokeStyle = this.type === 'triple' ? '#f0f' : '#0ff';
+    // Cian: Velocidad · Magenta: Triple Disparo · Verde: Escudo
+    ctx.strokeStyle = this.type === 'triple' ? '#f0f' : this.type === 'shield' ? '#0f0' : '#0ff';
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
 
@@ -424,6 +438,16 @@ class PowerUp {
         ctx.moveTo(-5, dy);
         ctx.lineTo( 5, dy);
       }
+      ctx.stroke();
+    } else if (this.type === 'shield') {
+      // Símbolo de escudo
+      ctx.beginPath();
+      ctx.moveTo(-5, -4);
+      ctx.lineTo( 5, -4);
+      ctx.lineTo( 5,  0);
+      ctx.lineTo( 0,  5);
+      ctx.lineTo(-5,  0);
+      ctx.closePath();
       ctx.stroke();
     } else {
       // Símbolo "»" que sugiere velocidad
@@ -564,28 +588,38 @@ function update(dt) {
         score += a.points ?? POINTS[a.size];
         explode(a.x, a.y, a instanceof ShootingStar ? 15 : a.size * 5);
         newAsteroids.push(...a.split());
-        // Posible drop de power-up: Velocidad o Triple al 50% (la estrella fugaz no suelta)
+        // Posible drop: Velocidad / Triple / Escudo a partes iguales (la estrella fugaz no suelta)
         if (!(a instanceof ShootingStar) && Math.random() < DROP_CHANCE)
-          powerups.push(new PowerUp(a.x, a.y, Math.random() < 0.5 ? 'speed' : 'triple'));
+          powerups.push(new PowerUp(a.x, a.y, ['speed', 'triple', 'shield'][Math.floor(Math.random() * 3)]));
       }
     }
   }
   asteroids = asteroids.filter(a => !a.dead).concat(newAsteroids);
   bullets   = bullets.filter(b => !b.dead);
 
-  // Nave vs power-up: refresca el temporizador, no acumula
+  // Nave vs power-up (Velocidad / Triple / Escudo): refresca el temporizador, no acumula
   for (const p of powerups) {
     if (!p.dead && dist(ship, p) < ship.radius + p.radius) {
       p.dead = true;
-      if (p.type === 'triple') ship.tripleShot = 5;
-      else                     ship.speedBoost = 5;
+      if (p.type === 'triple')      ship.tripleShot  = 5;
+      else if (p.type === 'shield') ship.shieldTimer = SHIELD_TIME;
+      else                          ship.speedBoost  = 5;
       explode(p.x, p.y, 6);
     }
   }
   powerups = powerups.filter(p => !p.dead);
 
   // Nave vs asteroide
-  if (ship.invincible <= 0) {
+  if (ship.shieldTimer > 0) {
+    // El escudo vaporiza el asteroide tocado: sin puntos ni fragmentos
+    for (const a of asteroids) {
+      if (!a.dead && dist(ship, a) < ship.radius + a.radius * 0.82) {
+        a.dead = true;
+        explode(a.x, a.y, a.size * 5);
+      }
+    }
+    asteroids = asteroids.filter(a => !a.dead);
+  } else if (ship.invincible <= 0) {
     for (const a of asteroids) {
       if (dist(ship, a) < ship.radius + a.radius * 0.82) {
         killShip();
@@ -644,6 +678,14 @@ function drawHUD() {
     ctx.textAlign = 'left';
     ctx.fillText(`TRIPLE ${ship.tripleShot.toFixed(1)}s`, 14, 70);
     ctx.fillRect(14, 76, 90 * (ship.tripleShot / 5), 4);
+  }
+
+  // Indicador del power-up Escudo: texto + barra que se vacía
+  if (ship.shieldTimer > 0 && !ship.dead) {
+    ctx.fillStyle = '#0f0';
+    ctx.textAlign = 'left';
+    ctx.fillText(`ESCUDO ${ship.shieldTimer.toFixed(1)}s`, 14, 92);
+    ctx.fillRect(14, 98, 90 * (ship.shieldTimer / SHIELD_TIME), 4);
   }
 
   // Aviso con el nombre del skin tras ciclar con C (se desvanece)

@@ -118,6 +118,78 @@ class Asteroid {
   }
 }
 
+// ── Estrella fugaz ─────────────────────────────────────────────────────────────
+const STAR_SPEED  = 300;  // px/s: mucho más veloz que cualquier asteroide
+const STAR_TTL    = 5;    // segundos en pantalla antes de desvanecerse
+const STAR_POINTS = 500;  // recompensa por cazarla
+const STAR_CHANCE = 0.7;  // probabilidad de que aparezca al vencer el temporizador
+
+class ShootingStar extends Asteroid {
+  constructor() {
+    // Nace en un borde aleatorio, apuntando hacia el interior de la pantalla
+    const edge  = randInt(0, 3);
+    const along = rand(0, edge < 2 ? W : H);
+    let x, y, aim;
+    if (edge === 0)      { x = along; y = 0; aim = rand(Math.PI * 0.25,  Math.PI * 0.75);  }
+    else if (edge === 1) { x = along; y = H; aim = rand(-Math.PI * 0.75, -Math.PI * 0.25); }
+    else if (edge === 2) { x = 0;     y = along; aim = rand(-Math.PI * 0.25, Math.PI * 0.25); }
+    else                 { x = W;     y = along; aim = rand(Math.PI * 0.75,  Math.PI * 1.25); }
+
+    super(x, y, 1);
+    this.radius = 10;
+    this.points = STAR_POINTS;
+    this.ttl    = STAR_TTL;
+    this.vx = Math.cos(aim) * STAR_SPEED;
+    this.vy = Math.sin(aim) * STAR_SPEED;
+    this.rotSpeed = rand(-3, 3);  // gira llamativamente rápido
+  }
+
+  update(dt) {
+    super.update(dt);
+    this.ttl -= dt;
+    if (this.ttl <= 0) {
+      this.dead = true;
+      explode(this.x, this.y, 10);  // pequeño destello al desvanecerse
+    }
+  }
+
+  split() { return []; }  // no se fragmenta
+
+  draw() {
+    // Parpadeo cuando está por desvanecerse
+    if (this.ttl < 1.5 && Math.floor(this.ttl * 8) % 2 === 0) return;
+
+    ctx.save();
+    ctx.translate(this.x, this.y);
+
+    // Estela en la dirección del movimiento
+    ctx.strokeStyle = 'rgba(255, 255, 150, 0.5)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-this.vx * 0.12, -this.vy * 0.12);
+    ctx.stroke();
+
+    ctx.rotate(this.rot);
+
+    // Estrella de 4 puntas
+    ctx.strokeStyle = '#ff4';
+    ctx.lineWidth   = 1.5;
+    ctx.lineJoin    = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const r = i % 2 === 0 ? this.radius : this.radius * 0.4;
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
 // ── Ship ──────────────────────────────────────────────────────────────────────
 class Ship {
   constructor() { this.reset(); }
@@ -289,6 +361,7 @@ let ship, bullets, asteroids, particles, powerups;
 let score, lives, level;
 let state;      // 'playing' | 'dead' | 'gameover'
 let deadTimer;
+let starTimer;  // temporizador para la aparición de la estrella fugaz
 
 function spawnAsteroids(count) {
   const SAFE_DIST = 130;
@@ -313,6 +386,7 @@ function initGame() {
   level  = 1;
   state  = 'playing';
   spawnAsteroids(4);
+  starTimer = rand(6, 12);
 }
 
 function nextLevel() {
@@ -322,6 +396,7 @@ function nextLevel() {
   powerups  = [];
   ship.reset();
   spawnAsteroids(3 + level);
+  starTimer = rand(6, 12);
 }
 
 function explode(x, y, count = 8) {
@@ -365,6 +440,16 @@ function update(dt) {
     bullets.push(...ship.tryShoot());
   }
 
+  // Aparición periódica de la estrella fugaz (máx. una en pantalla)
+  starTimer -= dt;
+  if (starTimer <= 0) {
+    starTimer = rand(6, 12);
+    if (!asteroids.some(a => a instanceof ShootingStar) && Math.random() < STAR_CHANCE) {
+      const star = new ShootingStar();
+      if (dist(star, ship) > 150) asteroids.push(star);  // que no nazca encima de la nave
+    }
+  }
+
   ship.update(dt);
   bullets.forEach(b => b.update(dt));
   asteroids.forEach(a => a.update(dt));
@@ -382,11 +467,13 @@ function update(dt) {
       if (!a.dead && !b.dead && dist(b, a) < a.radius) {
         b.dead = true;
         a.dead = true;
-        score += POINTS[a.size];
-        explode(a.x, a.y, a.size * 5);
+        // La estrella fugaz vale bonus propio; el resto usa la tabla por tamaño
+        score += a.points ?? POINTS[a.size];
+        explode(a.x, a.y, a instanceof ShootingStar ? 15 : a.size * 5);
         newAsteroids.push(...a.split());
-        // Posible drop del power-up Velocidad
-        if (Math.random() < DROP_CHANCE) powerups.push(new PowerUp(a.x, a.y));
+        // Posible drop del power-up Velocidad (la estrella fugaz no lo suelta)
+        if (!(a instanceof ShootingStar) && Math.random() < DROP_CHANCE)
+          powerups.push(new PowerUp(a.x, a.y));
       }
     }
   }

@@ -190,6 +190,64 @@ class ShootingStar extends Asteroid {
   }
 }
 
+// ── Skins de la nave ──────────────────────────────────────────────────────────
+// Cada skin define silueta (verts en coordenadas locales), color de trazo,
+// anclaje de la llama (cola) y color de la llama. Todos los cascos caben en
+// el mismo bounding box (~20 px de nariz) para no alterar la colisión
+// (radius = 12) ni el origen de las balas (NOSE = 21).
+const SKINS = [
+  {
+    nombre: 'Clásica',
+    stroke: '#fff',
+    verts: [[20, 0], [-12, -9], [-7, 0], [-12, 9]],
+    cola:  -8,
+    llama: 'rgba(255, 130, 0, 0.85)',
+  },
+  {
+    nombre: 'Cazadora',
+    stroke: '#4f4',
+    verts: [[22, 0], [-10, -12], [-4, 0], [-10, 12]],
+    cola:  -6,
+    llama: 'rgba(160, 255, 80, 0.9)',
+  },
+  {
+    nombre: 'Fénix',
+    stroke: '#f44',
+    verts: [[23, 0], [0, -7], [-13, -3], [-8, 0], [-13, 3], [0, 7]],
+    cola:  -10,
+    llama: 'rgba(255, 60, 30, 0.95)',
+  },
+  {
+    nombre: 'Espectro',
+    stroke: 'rgba(0, 255, 255, 0.7)',
+    fill:   'rgba(0, 255, 255, 0.12)',
+    verts: [[16, 0], [8, -7], [-10, -7], [-14, 0], [-10, 7], [8, 7]],
+    cola:  -16,
+    llama: 'rgba(120, 220, 255, 0.9)',
+  },
+  {
+    nombre: 'Colibrí',
+    stroke: '#f6f',
+    verts: [[21, 0], [5, -4], [-4, -10], [-9, -4], [-8, 0], [-9, 4], [-4, 10], [5, 4]],
+    cola:  -10,
+    llama: 'rgba(255, 100, 220, 0.9)',
+  },
+];
+
+let skinIndex = 0;
+let skinToast = 0;  // segundos restantes del aviso "SKIN:" en el HUD
+
+// La elección persiste entre sesiones; si localStorage no está disponible
+// (p. ej. modo incógnito) se juega con el skin por defecto.
+try {
+  const saved = parseInt(localStorage.getItem('asteroids-skin'), 10);
+  if (saved >= 0 && saved < SKINS.length) skinIndex = saved;
+} catch (e) { /* sin persistencia */ }
+
+function saveSkin() {
+  try { localStorage.setItem('asteroids-skin', String(skinIndex)); } catch (e) {}
+}
+
 // ── Ship ──────────────────────────────────────────────────────────────────────
 class Ship {
   constructor() { this.reset(); }
@@ -248,30 +306,35 @@ class Ship {
     // Parpadeo durante invencibilidad de reaparición
     if (this.invincible > 0 && Math.floor(this.invincible * 8) % 2 === 0) return;
 
+    const skin = SKINS[skinIndex];
+
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.rotate(this.angle);
-    ctx.strokeStyle = '#fff';
+    ctx.strokeStyle = skin.stroke;
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
 
-    // Silueta clásica: triángulo con muesca trasera
+    // Silueta del skin activo
     ctx.beginPath();
-    ctx.moveTo( 20,  0);   // nariz
-    ctx.lineTo(-12, -9);   // ala izquierda
-    ctx.lineTo( -7,  0);   // muesca trasera
-    ctx.lineTo(-12,  9);   // ala derecha
+    ctx.moveTo(skin.verts[0][0], skin.verts[0][1]);
+    for (let i = 1; i < skin.verts.length; i++)
+      ctx.lineTo(skin.verts[i][0], skin.verts[i][1]);
     ctx.closePath();
+    if (skin.fill) {
+      ctx.fillStyle = skin.fill;
+      ctx.fill();
+    }
     ctx.stroke();
 
-    // Llama del propulsor
+    // Llama del propulsor (anclada a la cola del skin)
     if (this.thrusting && Math.random() > 0.35) {
       ctx.beginPath();
-      ctx.moveTo(-8, -4);
-      ctx.lineTo(-8 - rand(6, 14), 0);
-      ctx.lineTo(-8,  4);
+      ctx.moveTo(skin.cola, -4);
+      ctx.lineTo(skin.cola - rand(6, 14), 0);
+      ctx.lineTo(skin.cola,  4);
       // Llama cian mientras el power-up Velocidad está activo
-      ctx.strokeStyle = this.speedBoost > 0 ? 'rgba(0, 255, 255, 0.9)' : 'rgba(255, 130, 0, 0.85)';
+      ctx.strokeStyle = this.speedBoost > 0 ? 'rgba(0, 255, 255, 0.9)' : skin.llama;
       ctx.stroke();
     }
 
@@ -417,6 +480,14 @@ function killShip() {
 
 // ── Update ────────────────────────────────────────────────────────────────────
 function update(dt) {
+  // Ciclar skins con C (disponible en cualquier estado)
+  if (pressed('KeyC')) {
+    skinIndex = (skinIndex + 1) % SKINS.length;
+    saveSkin();
+    skinToast = 2;
+  }
+  if (skinToast > 0) skinToast -= dt;
+
   if (state === 'gameover') {
     if (pressed('Space')) initGame();
     particles.forEach(p => p.update(dt));
@@ -506,17 +577,18 @@ function update(dt) {
 
 // ── Draw ──────────────────────────────────────────────────────────────────────
 function drawLifeIcon(x, y) {
+  const skin = SKINS[skinIndex];
+  const s = 0.45;  // escala mini para el HUD
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(-Math.PI / 2);
-  ctx.strokeStyle = '#fff';
+  ctx.strokeStyle = skin.stroke;
   ctx.lineWidth   = 1.2;
   ctx.lineJoin    = 'round';
   ctx.beginPath();
-  ctx.moveTo( 9,  0);
-  ctx.lineTo(-6, -5);
-  ctx.lineTo(-3,  0);
-  ctx.lineTo(-6,  5);
+  ctx.moveTo(skin.verts[0][0] * s, skin.verts[0][1] * s);
+  for (let i = 1; i < skin.verts.length; i++)
+    ctx.lineTo(skin.verts[i][0] * s, skin.verts[i][1] * s);
   ctx.closePath();
   ctx.stroke();
   ctx.restore();
@@ -541,6 +613,17 @@ function drawHUD() {
     ctx.textAlign = 'left';
     ctx.fillText(`VELOCIDAD ${ship.speedBoost.toFixed(1)}s`, 14, 48);
     ctx.fillRect(14, 54, 90 * (ship.speedBoost / 5), 4);
+  }
+
+  // Aviso con el nombre del skin tras ciclar con C (se desvanece)
+  if (skinToast > 0) {
+    const skin = SKINS[skinIndex];
+    ctx.globalAlpha = Math.min(skinToast, 1);
+    ctx.textAlign  = 'center';
+    ctx.fillStyle  = skin.stroke;
+    ctx.font       = 'bold 18px monospace';
+    ctx.fillText(`SKIN: ${skin.nombre.toUpperCase()}`, W / 2, H - 30);
+    ctx.globalAlpha = 1;
   }
 }
 

@@ -192,9 +192,11 @@ class ShootingStar extends Asteroid {
 
 // ── Skins de la nave ──────────────────────────────────────────────────────────
 // Cada skin define silueta (verts en coordenadas locales), color de trazo,
-// anclaje de la llama (cola) y color de la llama. Todos los cascos caben en
-// el mismo bounding box (~20 px de nariz) para no alterar la colisión
-// (radius = 12) ni el origen de las balas (NOSE = 21).
+// anclaje de la llama (cola) y color de la llama. Los cascos estándar caben
+// en el mismo bounding box (~20 px de nariz) para no alterar la colisión
+// (radius = 12) ni el origen de las balas (NOSE = 21). Una skin puede
+// declarar `scale` (agranda casco, llama, radio de colisión y nariz) y
+// `mult` (multiplicador de puntos mientras se pilota).
 const SKINS = [
   {
     nombre: 'Clásica',
@@ -232,6 +234,17 @@ const SKINS = [
     cola:  -10,
     llama: 'rgba(255, 100, 220, 0.9)',
   },
+  {
+    // Nave morada el doble de grande que la Clásica: misma silueta,
+    // pero con scale ×2 (colisión y nariz incluidas) y puntos ×2.
+    nombre: 'Titán',
+    stroke: '#a0f',
+    scale:  2,
+    mult:   2,
+    verts: [[20, 0], [-12, -9], [-7, 0], [-12, 9]],
+    cola:  -8,
+    llama: 'rgba(190, 110, 255, 0.9)',
+  },
 ];
 
 let skinIndex = 0;
@@ -258,7 +271,8 @@ class Ship {
     this.angle  = -Math.PI / 2;
     this.vx     = 0;
     this.vy     = 0;
-    this.radius = 12;
+    // Radio de colisión: crece con las skins de tamaño ampliado (scale)
+    this.radius = 12 * (SKINS[skinIndex].scale ?? 1);
     this.thrusting     = false;
     this.invincible    = 3;
     this.shootCooldown = 0;
@@ -299,7 +313,8 @@ class Ship {
   tryShoot() {
     if (this.shootCooldown > 0 || this.dead) return [];
     this.shootCooldown = 0.2;
-    const NOSE = 21;
+    // Las balas nacen en la nariz del casco activo (se agranda con scale)
+    const NOSE = 21 * (SKINS[skinIndex].scale ?? 1);
     const ox = this.x + Math.cos(this.angle) * NOSE;
     const oy = this.y + Math.sin(this.angle) * NOSE;
 
@@ -323,6 +338,9 @@ class Ship {
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.rotate(this.angle);
+    // Los cascos con scale se dibujan ampliados (casco y llama a la par)
+    const s = skin.scale ?? 1;
+    if (s !== 1) ctx.scale(s, s);
     ctx.strokeStyle = skin.stroke;
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
@@ -355,7 +373,8 @@ class Ship {
     // Burbuja de escudo con pulso; parpadea cuando está por expirar
     if (this.shieldTimer > 0 &&
         !(this.shieldTimer < 1.5 && Math.floor(this.shieldTimer * 8) % 2 === 0)) {
-      const r = 24 + Math.sin(this.shieldTimer * 9) * 2;
+      // Burbuja proporcional al casco activo (radius × 2), con pulso
+      const r = this.radius * 2 + Math.sin(this.shieldTimer * 9) * 2;
       ctx.strokeStyle = 'rgba(0, 255, 0, 0.7)';
       ctx.lineWidth   = 1.5;
       ctx.beginPath();
@@ -531,6 +550,8 @@ function update(dt) {
     skinIndex = (skinIndex + 1) % SKINS.length;
     saveSkin();
     skinToast = 2;
+    // El radio de colisión depende del tamaño de la skin activa
+    ship.radius = 12 * (SKINS[skinIndex].scale ?? 1);
   }
   if (skinToast > 0) skinToast -= dt;
 
@@ -584,8 +605,9 @@ function update(dt) {
       if (!a.dead && !b.dead && dist(b, a) < a.radius) {
         b.dead = true;
         a.dead = true;
-        // La estrella fugaz vale bonus propio; el resto usa la tabla por tamaño
-        score += a.points ?? POINTS[a.size];
+        // La estrella fugaz vale bonus propio; el resto usa la tabla por tamaño.
+        // La skin activa puede multiplicar los puntos (Titán, la morada, ×2).
+        score += (a.points ?? POINTS[a.size]) * (SKINS[skinIndex].mult ?? 1);
         explode(a.x, a.y, a instanceof ShootingStar ? 15 : a.size * 5);
         newAsteroids.push(...a.split());
         // Posible drop: Velocidad / Triple / Escudo a partes iguales (la estrella fugaz no suelta)
